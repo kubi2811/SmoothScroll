@@ -1,13 +1,26 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
 namespace BrowserSmoothScroll;
 
+/// <summary>
+/// Telemetry logger. Everything that touches disk is queued and written by a dedicated
+/// low-priority thread, so a debug-logging run never blocks the animation pump or the mouse
+/// hook. Logging inline on the pump was measured as a multi-frame stall in the decay tail.
+/// </summary>
 internal sealed class ScrollDebugLogger : IDisposable
 {
+    private const int MaxQueuedLines = 200_000;
+
     private readonly object _sync = new();
+    private readonly ConcurrentQueue<string> _queue = new();
+    private readonly SemaphoreSlim _signal = new(0);
     private readonly string _logsDirectory;
+    private Thread? _writerThread;
     private StreamWriter? _writer;
+    private volatile bool _running;
     private bool _enabled;
     private bool _disposed;
 
@@ -17,6 +30,8 @@ internal sealed class ScrollDebugLogger : IDisposable
     }
 
     public string LogsDirectory => _logsDirectory;
+
+    public bool IsEnabled => _enabled;
 
     public void SetEnabled(bool enabled)
     {
@@ -32,12 +47,13 @@ internal sealed class ScrollDebugLogger : IDisposable
             if (_enabled)
             {
                 OpenWriterLocked();
-                WriteLineLocked($"SESSION START app={Application.ProductVersion}");
+                StartWriterLocked();
+                EnqueueLocked($"{Stamp()} SESSION START app={Application.ProductVersion}");
             }
             else
             {
-                WriteLineLocked("SESSION STOP");
-                CloseWriterLocked();
+                EnqueueLocked($"{Stamp()} SESSION STOP");
+                StopWriterLocked();
             }
         }
     }
@@ -53,11 +69,15 @@ internal sealed class ScrollDebugLogger : IDisposable
         long elapsedMs,
         double cadenceRatio)
     {
+        if (!_enabled)
+        {
+            return;
+        }
+
         var direction = horizontal ? "H" : "V";
-        var line = string.Create(
+        Enqueue(string.Create(
             CultureInfo.InvariantCulture,
-            $"IMPULSE dir={direction} raw={rawDelta} target={targetDelta:F3} accel={accelerationFactor:F3} durationMs={durationMs} combo={combo} comboRatio={comboRatio:F3} elapsedMs={elapsedMs} cadence={cadenceRatio:F3}");
-        LogRaw(line);
+            $"{Stamp()} IMPULSE dir={direction} raw={rawDelta} target={targetDelta:F3} accel={accelerationFactor:F3} durationMs={durationMs} combo={combo} comboRatio={comboRatio:F3} elapsedMs={elapsedMs} cadence={cadenceRatio:F3}"));
     }
 
     public void LogHookWheel(
@@ -68,6 +88,11 @@ internal sealed class ScrollDebugLogger : IDisposable
         uint pid,
         string action)
     {
+        if (!_enabled)
+        {
+            return;
+        }
+
         var direction = horizontal ? "H" : "V";
         var source = !injected
             ? "raw"
@@ -75,10 +100,34 @@ internal sealed class ScrollDebugLogger : IDisposable
                 ? "self-injected"
                 : "external-injected";
 
-        var line = string.Create(
+        Enqueue(string.Create(
             CultureInfo.InvariantCulture,
-            $"HOOK action={action} dir={direction} raw={rawDelta} source={source} pid={pid}");
-        LogRaw(line);
+            $"{Stamp()} HOOK action={action} dir={direction} raw={rawDelta} source={source} pid={pid}"));
+    }
+
+    /// <summary>
+    /// Queues one frame record. <paramref name="timestamp"/> is the pump's own stopwatch
+    /// value, so the recorded elapsed time reflects the frame, not the write.
+    /// </summary>
+    public void QueueTick(
+        long timestamp,
+        int outVertical,
+        int outHorizontal,
+        double residualVertical,
+        double residualHorizontal,
+        int activeVerticalImpulses,
+        int activeHorizontalImpulses)
+    {
+        if (!_enabled)
+        {
+            return;
+        }
+
+        // QPC timestamp written before the line is queued, so the recorded time is the frame,
+        // not the write. DateTime.Now was too coarse (15.6 ms) to see sub-millisecond stalls.
+        Enqueue(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{Stamp()} TICK outV={outVertical} outH={outHorizontal} resV={residualVertical:F3} resH={residualHorizontal:F3} activeV={activeVerticalImpulses} activeH={activeHorizontalImpulses} qpc={timestamp}"));
     }
 
     public void LogTick(
@@ -89,30 +138,56 @@ internal sealed class ScrollDebugLogger : IDisposable
         int activeVerticalImpulses,
         int activeHorizontalImpulses)
     {
-        var line = string.Create(
-            CultureInfo.InvariantCulture,
-            $"TICK outV={outVertical} outH={outHorizontal} resV={residualVertical:F3} resH={residualHorizontal:F3} activeV={activeVerticalImpulses} activeH={activeHorizontalImpulses}");
-        LogRaw(line);
+        QueueTick(
+            Stopwatch.GetTimestamp(),
+            outVertical,
+            outHorizontal,
+            residualVertical,
+            residualHorizontal,
+            activeVerticalImpulses,
+            activeHorizontalImpulses);
     }
 
     public void LogSkippedWheel(string reason, uint pid, int rawDelta)
     {
-        var line = string.Create(
+        if (!_enabled)
+        {
+            return;
+        }
+
+        Enqueue(string.Create(
             CultureInfo.InvariantCulture,
-            $"SKIP reason={reason} pid={pid} raw={rawDelta}");
-        LogRaw(line);
+            $"{Stamp()} SKIP reason={reason} pid={pid} raw={rawDelta}"));
     }
 
-    private void LogRaw(string line)
-    {
-        lock (_sync)
-        {
-            if (!_enabled || _writer is null || _disposed)
-            {
-                return;
-            }
+    private static string Stamp() => DateTime.Now.ToString("O", CultureInfo.InvariantCulture);
 
-            WriteLineLocked(line);
+    private void Enqueue(string line)
+    {
+        if (!_enabled || _disposed)
+        {
+            return;
+        }
+
+        // Never block the caller: a full queue drops the line rather than stalling a frame.
+        if (_queue.Count >= MaxQueuedLines)
+        {
+            return;
+        }
+
+        _queue.Enqueue(line);
+        if (_signal.CurrentCount == 0)
+        {
+            _signal.Release();
+        }
+    }
+
+    private void EnqueueLocked(string body)
+    {
+        _queue.Enqueue(body);
+        if (_signal.CurrentCount == 0)
+        {
+            _signal.Release();
         }
     }
 
@@ -125,19 +200,94 @@ internal sealed class ScrollDebugLogger : IDisposable
             new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read),
             Encoding.UTF8)
         {
-            AutoFlush = true
+            AutoFlush = false
         };
     }
 
-    private void WriteLineLocked(string message)
+    private void StartWriterLocked()
     {
-        _writer?.WriteLine($"{DateTime.Now:O} {message}");
+        if (_writerThread is not null)
+        {
+            return;
+        }
+
+        _running = true;
+        var thread = new Thread(WriterLoop)
+        {
+            IsBackground = true,
+            Priority = ThreadPriority.BelowNormal,
+            Name = "BSS_LogWriter"
+        };
+        _writerThread = thread;
+        thread.Start();
     }
 
-    private void CloseWriterLocked()
+    private void WriterLoop()
     {
-        _writer?.Dispose();
-        _writer = null;
+        var batch = new StringBuilder(64 * 1024);
+
+        while (_running || !_queue.IsEmpty)
+        {
+            _signal.Wait(50);
+
+            while (batch.Length < 48 * 1024 && _queue.TryDequeue(out var line))
+            {
+                batch.AppendLine(line);
+            }
+
+            if (batch.Length == 0)
+            {
+                continue;
+            }
+
+            var writer = _writer;
+            if (writer is not null)
+            {
+                try
+                {
+                    writer.Write(batch);
+                    writer.Flush();
+                }
+                catch (IOException)
+                {
+                    // Disk hiccup: drop this batch rather than spin.
+                }
+            }
+
+            batch.Clear();
+        }
+    }
+
+    private void StopWriterLocked()
+    {
+        // Drain what is already queued, then close the file.
+        _running = false;
+        _signal.Release();
+        var thread = _writerThread;
+        _writerThread = null;
+
+        if (thread is not null)
+        {
+            _ = thread.Join(TimeSpan.FromSeconds(3));
+        }
+
+        while (_queue.TryDequeue(out _))
+        {
+        }
+
+        if (_writer is not null)
+        {
+            try
+            {
+                _writer.Flush();
+            }
+            catch (IOException)
+            {
+            }
+
+            _writer.Dispose();
+            _writer = null;
+        }
     }
 
     public void Dispose()
@@ -149,10 +299,11 @@ internal sealed class ScrollDebugLogger : IDisposable
                 return;
             }
 
+            EnqueueLocked($"{Stamp()} SESSION FORCE-CLOSE");
+            StopWriterLocked();
             _disposed = true;
             _enabled = false;
-            WriteLineLocked("SESSION FORCE-CLOSE");
-            CloseWriterLocked();
+            _signal.Dispose();
         }
     }
 }

@@ -1,0 +1,58 @@
+name: Bug report
+description: Something scrolls wrong, stutters, or crashes.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Smoothness complaints are much easier to act on with measurements. If scrolling feels
+        off, please include the `--selftest` output described below.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown on the settings window title bar or the release tag you downloaded.
+      placeholder: v2.0.0
+    validations:
+      required: true
+  - type: input
+    id: refresh
+    attributes:
+      label: Monitor refresh rate
+      placeholder: 180 Hz
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen
+      options:
+        - Chrome
+        - Edge
+        - Another browser
+        - A non-browser app
+        - Everywhere
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you expected, what actually happened, and how to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Your settings
+      description: Paste the six tuning values, or the contents of `%APPDATA%\BrowserSmoothScroll\settings.json`.
+      render: json
+  - type: textarea
+    id: selftest
+    attributes:
+      label: Measurement output (optional but very helpful)
+      description: |
+        Turn on debug logging in Settings, scroll until the problem appears, then run:
+        `BrowserSmoothScroll.exe --selftest "%APPDATA%\BrowserSmoothScroll\logs\<newest log>" --tick 2`
+      render: json

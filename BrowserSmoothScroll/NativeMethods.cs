@@ -16,6 +16,18 @@ internal static class NativeMethods
     public const uint MOUSEEVENTF_HWHEEL = 0x1000;
     public const int WHEEL_DELTA = 120;
 
+    // Tag for wheel events injected by the arrow-key scroller, so the scroll service can
+    // recognise and pass its own input instead of smoothing it a second time.
+    public static readonly UIntPtr ArrowInjectionSignature = unchecked((UIntPtr)0x4253534Bu);
+
+    public const int SB_HORZ = 0;
+    public const int SB_VERT = 1;
+    public const uint SIF_RANGE = 0x0001;
+    public const uint SIF_PAGE = 0x0002;
+    public const uint SIF_POS = 0x0004;
+    public const uint SIF_TRACKPOS = 0x0010;
+    public const uint SIF_ALL = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_TRACKPOS;
+
     public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -92,6 +104,22 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint cInputs, INPUT[] pInputs, int cbSize);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SCROLLINFO
+    {
+        public uint cbSize;
+        public uint fMask;
+        public int nMin;
+        public int nMax;
+        public uint nPage;
+        public int nPos;
+        public int nTrackPos;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetScrollInfo(IntPtr hWnd, int nBar, ref SCROLLINFO lpsi);
 
     [DllImport("winmm.dll", SetLastError = true)]
     public static extern uint timeBeginPeriod(uint uPeriod);

@@ -12,6 +12,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly BrowserProcessTracker _processTracker;
     private readonly ScrollDebugLogger _debugLogger;
     private readonly SmoothScrollService _scrollService;
+    private readonly ArrowKeyScroller _arrowScroller;
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _enabledMenuItem;
     private readonly ToolStripMenuItem _blockAppMenuItem;
@@ -27,6 +28,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _processTracker = new BrowserProcessTracker(GetCurrentSettings);
         _scrollService = new SmoothScrollService(GetCurrentSettings, _processTracker, _debugLogger);
+        _arrowScroller = new ArrowKeyScroller(GetCurrentSettings, _processTracker);
 
         _enabledMenuItem = new ToolStripMenuItem("Enabled")
         {
@@ -73,6 +75,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             _scrollService.Start();
+            _arrowScroller.Start();
             _notifyIcon.ShowBalloonTip(3000, "Browser Smooth Scroll Started", "Smooth sailing! App is active in the tray.", ToolTipIcon.Info);
         }
         catch (Exception ex)
@@ -211,6 +214,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.ContextMenuStrip?.Dispose();
         _notifyIcon.Dispose();
         _scrollService.Dispose();
+        _arrowScroller.Dispose();
         _processTracker.Dispose();
         _debugLogger.Dispose();
         base.ExitThreadCore();

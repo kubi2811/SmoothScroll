@@ -17,3 +17,6 @@
 *.avi
 *.mkv
 *.zip
+
+# Build output
+/publish/

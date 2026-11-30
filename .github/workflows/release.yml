@@ -39,10 +39,15 @@ jobs:
           body: |
             ## Browser Smooth Scroll ${{ github.ref_name }}
 
-            > ✅ This build was compiled automatically by GitHub Actions — fully transparent and verifiable.
+            > Built automatically by GitHub Actions from the tagged source - verifiable, no local build.
 
             ### What's New
-            - 🔧 Fixed: CTRL+Scroll zoom in PDF files no longer causes excessive zoom (50-100x amplification). Zoom now passes through natively for correct behavior.
+            See [CHANGELOG.md](https://github.com/DrGekoz/SmoothScroll/blob/master/CHANGELOG.md) for the full list.
+            - 2 ms frame pump (500 Hz) - zero stalls measured over a 540-frame session
+            - Wheel stream smoothed and paced to your display refresh, sub-pixel accurate
+            - Phone-style boundary bounce at the top and bottom of the page
+            - Smoothed arrow-key scrolling
+            - Presets: Default, iPhone, Opera, IE
 
             ### Requirements
             - Windows 10/11 (64-bit)

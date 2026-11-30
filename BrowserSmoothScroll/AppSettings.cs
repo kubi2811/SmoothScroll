@@ -13,6 +13,8 @@ internal sealed class AppSettings
     public int AccelerationMax { get; set; } = 7;
     public int TailToHeadRatio { get; set; } = 3;
     public bool AnimationEasing { get; set; } = true;
+    public bool BoundaryBounce { get; set; } = true;
+    public int ArrowKeyStepSize { get; set; } = 50;
     public bool ShiftKeyHorizontalScrolling { get; set; } = true;
     public bool HorizontalSmoothness { get; set; } = true;
     public bool ReverseWheelDirection { get; set; } = false;
@@ -48,6 +50,8 @@ internal sealed class AppSettings
             AccelerationMax = AccelerationMax,
             TailToHeadRatio = TailToHeadRatio,
             AnimationEasing = AnimationEasing,
+            BoundaryBounce = BoundaryBounce,
+            ArrowKeyStepSize = ArrowKeyStepSize,
             ShiftKeyHorizontalScrolling = ShiftKeyHorizontalScrolling,
             HorizontalSmoothness = HorizontalSmoothness,
             ReverseWheelDirection = ReverseWheelDirection,
@@ -63,6 +67,7 @@ internal sealed class AppSettings
         AccelerationDeltaMs = Math.Clamp(AccelerationDeltaMs, 0, 500);
         AccelerationMax = Math.Clamp(AccelerationMax, 1, 20);
         TailToHeadRatio = Math.Clamp(TailToHeadRatio, 1, 10);
+        ArrowKeyStepSize = Math.Clamp(ArrowKeyStepSize, 10, 1000);
         ProcessAllowList = string.Join(
             ",",
             AllowedProcessNames.Where(static name => !string.IsNullOrWhiteSpace(name)));
