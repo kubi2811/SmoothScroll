@@ -4,11 +4,12 @@ on:
   push:
     tags:
       - 'v*'
-  # Lets a build be re-run from the Actions tab without cutting a new tag.
+  # Lets a build be re-run from the Actions tab with the tag checked out, so the release
+  # step always has a tag to attach to.
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build and publish (must already exist)'
+        description: 'Existing tag to build and publish'
         required: true
 
 permissions:
@@ -20,6 +21,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
@@ -35,15 +38,16 @@ jobs:
             -o publish/out
 
       - name: Zip artifact
-        run: Compress-Archive -Path publish/out/BrowserSmoothScroll.exe -DestinationPath "publish/BrowserSmoothScroll_${{ github.ref_name }}.zip"
+        run: Compress-Archive -Path publish/out/BrowserSmoothScroll.exe -DestinationPath "publish/BrowserSmoothScroll_${{ github.event.inputs.tag || github.ref_name }}.zip"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Browser Smooth Scroll ${{ github.ref_name }}"
-          files: "publish/BrowserSmoothScroll_${{ github.ref_name }}.zip"
+          name: "Browser Smooth Scroll ${{ github.event.inputs.tag || github.ref_name }}"
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: "publish/BrowserSmoothScroll_${{ github.event.inputs.tag || github.ref_name }}.zip"
           body: |
-            ## Browser Smooth Scroll ${{ github.ref_name }}
+            ## Browser Smooth Scroll ${{ github.event.inputs.tag || github.ref_name }}
 
             > Built automatically by GitHub Actions from the tagged source - verifiable, no local build.
 
