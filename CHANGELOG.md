@@ -1,5 +1,12 @@
 # Changelog
 
+## Maintenance — Windows inactive-window scrolling
+
+- Documented the Windows setting required for scrolling inactive windows on hover.
+- Discarded the uncommitted hover-routing and diagnostics experiment and restored the
+  existing 2.0.0 scrolling implementation; no experimental routing changes are shipped.
+- Rebuilt the Windows app successfully. The user confirmed scrolling works after restoration.
+
 ## 2.0.0 — smoothness rebuild, boundary bounce, arrow keys
 
 ### Fixed — the jitter

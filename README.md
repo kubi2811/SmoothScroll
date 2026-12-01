@@ -57,6 +57,12 @@ or off, block an app, or open Settings. It starts with Windows by default.
 Out of the box it smooths the wheel in every app, not only browsers. To limit it to Chrome and
 Edge, untick **Enable for all apps by default** in Settings.
 
+### Scrolling inactive windows
+
+Enable **Scroll inactive windows when hovering over them** in Windows Settings >
+Bluetooth & devices > Mouse (Windows 11), or Devices > Mouse (Windows 10).
+This app does not enable that Windows setting for you.
+
 ### Settings
 
 The six values, with their shipped defaults:
