@@ -42,12 +42,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
         var openLogsMenuItem = new ToolStripMenuItem("Open Logs Folder");
         openLogsMenuItem.Click += (_, _) => OpenLogsFolder();
 
+        // Zoom-heavy apps (maps, canvas editors) ignore scroll range reporting, so give the
+        // user a direct "leave my wheel alone" switch as well as the automatic gate.
+        var pauseMenuItem = new ToolStripMenuItem("Pause for 10 seconds (zoom passthrough)");
+        pauseMenuItem.Click += (_, _) => _scrollService.PauseFor(10_000);
+
         var exitMenuItem = new ToolStripMenuItem("Exit");
         exitMenuItem.Click += (_, _) => ExitThread();
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(settingsMenuItem);
         menu.Items.Add(openLogsMenuItem);
+        menu.Items.Add(pauseMenuItem);
         menu.Items.Add(new ToolStripSeparator());
         
         _blockAppMenuItem = new ToolStripMenuItem("Block App...");

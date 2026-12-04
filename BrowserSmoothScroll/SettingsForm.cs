@@ -21,6 +21,9 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _autoStartCheckBox = new() { Text = "Auto start on login", AutoSize = true };
     private readonly CheckBox _allAppsCheckBox = new() { Text = "Enable for all apps by default", AutoSize = true };
     private readonly CheckBox _bounceCheckBox = new() { Text = "Boundary bounce (phone-style edge spring)", AutoSize = true };
+    private readonly CheckBox _pauseCtrlCheckBox = new() { Text = "Pause while Ctrl is held (zoom passes through)", AutoSize = true };
+    private readonly CheckBox _pauseAltCheckBox = new() { Text = "Pause while Alt is held", AutoSize = true };
+    private readonly CheckBox _zoomSurfaceCheckBox = new() { Text = "Pause on surfaces that zoom instead of scrolling", AutoSize = true };
     private readonly Label _processListLabel = new() { Text = "Process allow list (comma):", AutoSize = true };
     private readonly TextBox _processListTextBox = new() { Width = 300 };
     private readonly Label _blockListLabel = new() { Text = "Process block list (comma):", AutoSize = true };
@@ -51,7 +54,7 @@ internal sealed class SettingsForm : Form
         MaximizeBox = false;
         ShowInTaskbar = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(780, 700);
+        ClientSize = new Size(780, 800);
         Font = new Font("Segoe UI", 9.5f);
         BackColor = Color.White;
 
@@ -166,7 +169,11 @@ internal sealed class SettingsForm : Form
             BackColor = Color.White
         };
 
-        foreach (var box in new[] { _enabledCheckBox, _autoStartCheckBox, _allAppsCheckBox, _bounceCheckBox })
+        foreach (var box in new[]
+                 {
+                     _enabledCheckBox, _autoStartCheckBox, _allAppsCheckBox, _bounceCheckBox,
+                     _pauseCtrlCheckBox, _pauseAltCheckBox, _zoomSurfaceCheckBox
+                 })
         {
             box.ForeColor = LabelColor;
             box.Margin = new Padding(0, 0, 0, 7);
@@ -286,6 +293,9 @@ internal sealed class SettingsForm : Form
         _autoStartCheckBox.Checked = settings.AutoStartOnLogin;
         _allAppsCheckBox.Checked = settings.EnableForAllAppsByDefault;
         _bounceCheckBox.Checked = settings.BoundaryBounce;
+        _pauseCtrlCheckBox.Checked = settings.PauseWhileCtrlHeld;
+        _pauseAltCheckBox.Checked = settings.PauseWhileAltHeld;
+        _zoomSurfaceCheckBox.Checked = settings.DetectZoomSurfaces;
         _processListTextBox.Text = settings.ProcessAllowList;
         _blockListTextBox.Text = settings.ProcessBlockList;
         _stepSizeUpDown.Value = Clamp(_stepSizeUpDown, settings.StepSize);
@@ -328,6 +338,10 @@ internal sealed class SettingsForm : Form
             AutoStartOnLogin = _autoStartCheckBox.Checked,
             EnableForAllAppsByDefault = _allAppsCheckBox.Checked,
             BoundaryBounce = _bounceCheckBox.Checked,
+            PauseWhileCtrlHeld = _pauseCtrlCheckBox.Checked,
+            PauseWhileAltHeld = _pauseAltCheckBox.Checked,
+            DetectZoomSurfaces = _zoomSurfaceCheckBox.Checked,
+            ZoomPauseReleaseHoldMs = 200,
             ProcessAllowList = _processListTextBox.Text,
             ProcessBlockList = _blockListTextBox.Text,
             StepSize = decimal.ToInt32(_stepSizeUpDown.Value),

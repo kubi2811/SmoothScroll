@@ -1,5 +1,62 @@
 # Changelog
 
+## 2.1.0 - zoom protection
+
+Zoom is a discrete gesture, and it was being fed a stream. One wheel notch was swallowed and
+replayed as ~30-120 smaller notches, so Ctrl+wheel in a browser and any scroll-to-zoom widget
+(map, canvas editor, image viewer) advanced many steps per notch. That is now impossible.
+
+### Added
+
+- **Zoom gate** (`WheelGate.cs`, unit tested): every notch is decided individually - smooth, or
+  hand it to the target untouched. Ctrl and Alt are separate switches, as is detected zoom
+  surfaces, so any of the three can be turned off on its own.
+- **Flush instead of pause.** `FlushPendingScroll` drops the queued impulses, the coast velocity,
+  the sub-notch carry and the bounce the moment a zoom is detected. Pausing would have let the
+  glide burst through when the key came up, in the middle of the zoom.
+- **Release hold (200 ms).** Notches still arriving just after Ctrl comes up pass through, so the
+  tail of a zoom gesture is not swallowed into a new glide.
+- **Zoom-surface detection** for surfaces Win32 can describe: a burst that asks for more than a
+  step of travel over a scrollable, mid-page window that does not move at all is treated as a
+  zoom-only surface, and that spot is left alone for 4 s. Two misses are needed before it locks,
+  so a slow first frame cannot trigger it.
+- **Tray: Pause for 10 seconds.** A manual "leave my wheel alone" switch for zoom widgets in a
+  browser, where no scroll range is reported.
+- **Extension: `wheel-gate.js`.** The page is the only place a web zoom widget can be recognised,
+  so the content script now listens in the bubble phase, after the page's own handlers, and steps
+  in only if the page did not already consume the wheel. Also passes through Ctrl/Cmd/Alt, any
+  element with `touch-action: none`, canvas/object/embed targets, pan-zoom class and attribute
+  names, `role=application`, transformed-and-clipped surfaces, and a device-pixel-ratio change
+  (a zoom that just landed). Glides in flight are flushed the same way.
+- **Extension popup:** one "Zoom passthrough" switch; version 1.2.
+- Assembly version is now reported properly (2.1.0 instead of 1.0.0).
+
+### Verified
+
+Real Chrome, one tagged notch with Ctrl pressed 150 ms into the glide, page-level zoom widget that
+counts every wheel event as a step:
+
+| | zoom steps during the window | of those, while Ctrl was held |
+|---|---|---|
+| 2.0.0 | 75 | **45** |
+| 2.1.0 | 29 | **0** |
+
+Counted from the app's own debug log over the same gesture: 118 wheel events emitted by 2.0.0,
+53 of them after Ctrl went down; 2.1.0 emits 0 after Ctrl and logs one
+`modifier-zoom-passthrough-flush`.
+
+Extension, same page with a canvas widget and real wheel events over it:
+
+| | page scrolled while the widget zoomed | notches the widget received |
+|---|---|---|
+| before | 482 px | 3 of 3 |
+| after | **0 px** | 3 of 3 |
+
+Plain text still glides in both (final offset ~290 px, eased over ~6 frames).
+
+Tests: 32 physics/gate tests (`--runtests`, includes the gate truth table via `--gate`), and 20
+`wheel-gate.js` tests run with plain Node.
+
 ## Maintenance — Windows inactive-window scrolling
 
 - Documented the Windows setting required for scrolling inactive windows on hover.

@@ -49,6 +49,10 @@ internal static class DiagnosticsCli
                 RunBounceTrace();
                 return true;
 
+            case "--gate":
+                RunGateTable();
+                return true;
+
             case "--runtests":
                 Environment.ExitCode = PhysicsTests.Run();
                 return true;
@@ -166,5 +170,42 @@ internal static class DiagnosticsCli
         }
 
         Console.WriteLine(sb.ToString());
+    }
+
+    /// <summary>
+    /// Prints the zoom gate's truth table, so the pass-through rules can be read without
+    /// scrolling a browser and guessing.
+    /// </summary>
+    private static void RunGateTable()
+    {
+        var settings = new AppSettings();
+        const long now = 10_000;
+
+        (string Name, bool Ctrl, bool Alt, bool Zone, long PauseUntil)[] cases =
+        [
+            ("plain wheel",                 false, false, false, 0),
+            ("ctrl held",                   true,  false, false, 0),
+            ("alt held",                    false, true,  false, 0),
+            ("zoomed surface",              false, false, true,  0),
+            ("ctrl, just released (hold)",  false, false, false, now + 150),
+            ("ctrl released, hold expired", false, false, false, now - 1),
+            ("ctrl + zone",                 true,  false, true,  0),
+        ];
+
+        Console.WriteLine("gate (PauseWhileCtrlHeld/PauseWhileAltHeld/DetectZoomSurfaces = true)");
+        foreach (var (name, ctrl, alt, zone, pauseUntil) in cases)
+        {
+            var verdict = WheelGate.Decide(ctrl, alt, zone, settings, now, pauseUntil);
+            Console.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"  {name,-28} -> {(verdict.PassThrough ? "PASS THROUGH" : "smooth"),-13} {verdict.Reason}"));
+        }
+
+        var ctrlOff = new AppSettings { PauseWhileCtrlHeld = false };
+        var off = WheelGate.Decide(true, false, false, ctrlOff, now, 0);
+        var offName = "ctrl held, protection off";
+        Console.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"  {offName,-28} -> {(off.PassThrough ? "PASS THROUGH" : "smooth"),-13} {off.Reason}"));
     }
 }

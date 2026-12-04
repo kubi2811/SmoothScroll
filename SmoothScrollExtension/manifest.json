@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Browser Smooth Scroll",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Basically FREE - lightweight extention for smooth scrolling in web browsers",
   "permissions": [
     "storage",
@@ -19,6 +19,7 @@
         "<all_urls>"
       ],
       "js": [
+        "wheel-gate.js",
         "content.js"
       ],
       "run_at": "document_start"

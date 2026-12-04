@@ -4,6 +4,10 @@ const DEFAULTS = {
     stepSize: 120,
     easing: true,
     shiftHorizontal: true,
+    pauseOnCtrl: true,
+    pauseOnAlt: true,
+    pauseOnZoomSurfaces: true,
+    pauseHoldMs: 250,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -20,6 +24,7 @@ chrome.storage.sync.get(DEFAULTS, (settings) => {
     $('stepSize').value = settings.stepSize;
     $('easing').checked = settings.easing;
     $('shiftHorizontal').checked = settings.shiftHorizontal;
+    $('zoomProtection').checked = settings.pauseOnCtrl !== false && settings.pauseOnZoomSurfaces !== false;
 
     displayVal('animationTimeMs', settings.animationTimeMs);
     displayVal('stepSize', settings.stepSize);
@@ -36,6 +41,10 @@ function save() {
         stepSize: step,
         easing: $('easing').checked,
         shiftHorizontal: $('shiftHorizontal').checked,
+        pauseOnCtrl: $('zoomProtection').checked,
+        pauseOnAlt: $('zoomProtection').checked,
+        pauseOnZoomSurfaces: $('zoomProtection').checked,
+        pauseHoldMs: 250,
     });
 
     displayVal('animationTimeMs', animMs);

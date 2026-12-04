@@ -44,6 +44,15 @@ internal sealed class SmoothScrollService : IDisposable
     private const int DirectionJitterWindowMs = 35;
     private const int DirectionJitterMinCombo = 2;
 
+    // Zoom protection. A surface that zooms instead of scrolling answers every injected notch
+    // with one zoom step, so it is probed (did the page move at all?) and then left alone.
+    private const int ZoomProbeSettleMs = 300;
+    private const int ZoomProbeWindowMs = 900;
+    private const double ZoomProbeMissFactor = 1.2;
+    private const int ZoomProbeMissesToLock = 2;
+    private const int ZoomZoneHoldMs = 4000;
+    private const int ZoomZoneTolerancePx = 48;
+
     private readonly Func<AppSettings> _settingsProvider;
     private readonly BrowserProcessTracker _processTracker;
     private readonly ScrollDebugLogger _debugLogger;
@@ -80,6 +89,23 @@ internal sealed class SmoothScrollService : IDisposable
     private bool _highResolutionTimerEnabled;
     private int _frameRequested;
 
+    // Zoom gate state. Written by the hook thread, read by the pump.
+    private long _pauseUntilMs;
+    private bool _zoomProbeArmed;
+    private IntPtr _zoomProbeWindow;
+    private int _zoomProbeX;
+    private int _zoomProbeY;
+    private int _zoomProbePos;
+    private double _zoomProbeRequested;
+    private long _zoomProbeStartMs;
+    private int _zoomProbeMisses;
+    private IntPtr _zoomZoneWindow;
+    private int _zoomZoneX;
+    private int _zoomZoneY;
+    private long _zoomZoneExpiresMs;
+    private bool _hasVerticalRange;
+    private int _verticalPos;
+
     // Boundary bounce: one spring per axis. The viewport size comes from the scroll target
     // the UI reports through the status file, shown to Settings as "viewport".
     private readonly BoundaryBounce _verticalBounce = new();
@@ -114,6 +140,16 @@ internal sealed class SmoothScrollService : IDisposable
         _debugLogger = debugLogger;
         _overscrollState = overscrollState;
         _hookProc = HookCallback;
+    }
+
+    /// <summary>
+    /// Manual pause: hand the wheel to the target untouched for the given window. The tray
+    /// menu uses it before a zoom-heavy interaction, and it needs no knowledge of the page.
+    /// </summary>
+    public void PauseFor(int milliseconds)
+    {
+        Volatile.Write(ref _pauseUntilMs, Environment.TickCount64 + Math.Max(0, milliseconds));
+        FlushPendingScroll("manual-pause");
     }
 
     public void Start()
@@ -250,14 +286,46 @@ internal sealed class SmoothScrollService : IDisposable
             return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
         }
 
-        // CTRL+Wheel = zoom (PDFs, browsers, etc.)
-        // Pass through unmodified — zoom is discrete (each notch = one zoom step),
-        // so splitting into sub-events would cause massive over-zoom.
-        if (IsCtrlPressed())
+        // Zoom gate. CTRL+wheel (browsers, PDF viewers) and ALT+wheel (apps that bind it) are
+        // discrete zoom steps, and a surface that zooms instead of scrolling presses its own
+        // zoom step for every notch injected. Neither may be turned into a smooth stream: the
+        // notch goes to the target untouched, and anything already in flight is flushed so no
+        // injected notch lands mid-zoom.
+        var nowMs = Environment.TickCount64;
+        var inZoomZone = WheelGate.IsInsideZoomZone(
+            hookData.pt.X,
+            hookData.pt.Y,
+            foregroundWindow,
+            Volatile.Read(ref _zoomZoneWindow),
+            Volatile.Read(ref _zoomZoneX),
+            Volatile.Read(ref _zoomZoneY),
+            Volatile.Read(ref _zoomZoneExpiresMs),
+            nowMs,
+            ZoomZoneTolerancePx);
+
+        var verdict = WheelGate.Decide(
+            IsCtrlPressed(),
+            IsAltPressed(),
+            inZoomZone,
+            settings,
+            nowMs,
+            Volatile.Read(ref _pauseUntilMs));
+
+        Volatile.Write(ref _pauseUntilMs, verdict.PauseUntilMs);
+
+        if (verdict.PassThrough)
         {
+            if (verdict.Reason == WheelGate.ReasonZone)
+            {
+                // Still on the surface: keep the exemption alive for the whole gesture.
+                Volatile.Write(ref _zoomZoneExpiresMs, nowMs + ZoomZoneHoldMs);
+            }
+
+            FlushPendingScroll(verdict.Reason);
+
             if (settings.DebugMode)
             {
-                _debugLogger.LogSkippedWheel("ctrl-zoom-passthrough", pid, rawDelta);
+                _debugLogger.LogSkippedWheel(verdict.Reason, pid, rawDelta);
             }
 
             return NativeMethods.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
@@ -282,6 +350,7 @@ internal sealed class SmoothScrollService : IDisposable
         UpdateBoundaryFromForeground(foregroundWindow);
 
         QueueImpulse(rawDelta, horizontal, settings);
+        ArmZoomProbe(hookData.pt.X, hookData.pt.Y, foregroundWindow, rawDelta, horizontal, settings);
 
         if (settings.DebugMode)
         {
@@ -311,6 +380,10 @@ internal sealed class SmoothScrollService : IDisposable
         {
             ApplyBoundaryGeometry(info.nPos, info.nMax, info.nPage, vertical: true);
         }
+        else
+        {
+            Volatile.Write(ref _hasVerticalRange, false);
+        }
 
         if (NativeMethods.GetScrollInfo(hwnd, NativeMethods.SB_HORZ, ref info))
         {
@@ -335,6 +408,8 @@ internal sealed class SmoothScrollService : IDisposable
         {
             UpdateBoundaryFromForeground(hwnd);
         }
+
+        EvaluateZoomProbe(nowMs);
     }
 
     private void ApplyBoundaryGeometry(int pos, int max, uint page, bool vertical)
@@ -343,6 +418,11 @@ internal sealed class SmoothScrollService : IDisposable
         var maxScroll = Math.Max(0, max - (int)page + 1);
         if (maxScroll <= 0)
         {
+            if (vertical)
+            {
+                Volatile.Write(ref _hasVerticalRange, false);
+            }
+
             return;
         }
 
@@ -350,6 +430,8 @@ internal sealed class SmoothScrollService : IDisposable
         {
             if (vertical)
             {
+                Volatile.Write(ref _verticalPos, pos);
+                Volatile.Write(ref _hasVerticalRange, true);
                 _verticalViewport = viewport;
                 _verticalAtStart = pos <= 0;
                 _verticalEdgeActive = pos <= 0 || pos >= maxScroll;
@@ -410,6 +492,163 @@ internal sealed class SmoothScrollService : IDisposable
     private static bool IsCtrlPressed()
     {
         return (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & 0x8000) != 0;
+    }
+
+    private static bool IsAltPressed()
+    {
+        return (NativeMethods.GetKeyState(NativeMethods.VK_MENU) & 0x8000) != 0;
+    }
+
+    /// <summary>
+    /// Drops every queued notch and all residual motion. Used the moment a zoom gesture is
+    /// detected: while Ctrl is down each remaining injected notch is a whole zoom step, so the
+    /// stream has to stop dead rather than finish its glide.
+    /// </summary>
+    private void FlushPendingScroll(string reason)
+    {
+        bool hadWork;
+
+        lock (_stateLock)
+        {
+            hadWork =
+                _verticalImpulses.Count > 0 ||
+                _horizontalImpulses.Count > 0 ||
+                Math.Abs(_verticalResidual) >= 1.0 ||
+                Math.Abs(_horizontalResidual) >= 1.0;
+
+            _verticalImpulses.Clear();
+            _horizontalImpulses.Clear();
+            _verticalResidual = 0;
+            _horizontalResidual = 0;
+            _verticalNotchAccumulator = 0;
+            _horizontalNotchAccumulator = 0;
+            Array.Clear(_verticalHistory);
+            Array.Clear(_horizontalHistory);
+            _verticalHistoryIndex = 0;
+            _horizontalHistoryIndex = 0;
+            _nextNotchTimestamp = 0;
+            _verticalCoastVelocity = 0;
+            _horizontalCoastVelocity = 0;
+            _verticalReleaseSeedRate = 0;
+            _horizontalReleaseSeedRate = 0;
+            _verticalReleaseSeedPending = false;
+            _horizontalReleaseSeedPending = false;
+            _verticalCombo = 0;
+            _horizontalCombo = 0;
+            _lastVerticalAccelerationDirection = 0;
+            _lastHorizontalAccelerationDirection = 0;
+            _lastVerticalEmittedDelta = 0;
+            _lastHorizontalEmittedDelta = 0;
+            _lastAnimationTimestamp = 0;
+            _verticalBounce.Reset();
+            _horizontalBounce.Reset();
+        }
+
+        ClearFrameRequest();
+        _overscrollState?.Clear();
+
+        if (hadWork && _settingsProvider().DebugMode)
+        {
+            _debugLogger.LogSkippedWheel($"{reason}-flush", 0, 0);
+        }
+    }
+
+    /// <summary>
+    /// Starts (or extends) a probe of the surface under the cursor. Win32 only describes a
+    /// scroll range for classic windows, so a browser page is never probed this way; there the
+    /// extension does the DOM-side detection. Where a range is reported, a burst that moves
+    /// nothing is a zoom-only surface.
+    /// </summary>
+    private void ArmZoomProbe(int x, int y, IntPtr window, int rawDelta, bool horizontal, AppSettings settings)
+    {
+        if (!settings.DetectZoomSurfaces || horizontal || !Volatile.Read(ref _hasVerticalRange))
+        {
+            return;
+        }
+
+        var nowMs = Environment.TickCount64;
+        var requested = Math.Abs(rawDelta / (double)NativeMethods.WHEEL_DELTA * settings.StepSize);
+
+        lock (_stateLock)
+        {
+            if (_zoomProbeArmed && nowMs - _zoomProbeStartMs < ZoomProbeWindowMs)
+            {
+                _zoomProbeRequested += requested;
+                return;
+            }
+
+            _zoomProbeArmed = true;
+            _zoomProbeWindow = window;
+            _zoomProbeX = x;
+            _zoomProbeY = y;
+            _zoomProbePos = Volatile.Read(ref _verticalPos);
+            _zoomProbeRequested = requested;
+            _zoomProbeStartMs = nowMs;
+        }
+    }
+
+    /// <summary>
+    /// Settles an armed probe: if the window reports a real scroll range, is mid-page, and did
+    /// not move at all while we asked it to travel more than a step, it zooms instead of
+    /// scrolling. Two such bursts in a row exempt that spot for a few seconds.
+    /// </summary>
+    private void EvaluateZoomProbe(long nowMs)
+    {
+        var lockedZone = false;
+        IntPtr zoneWindow = IntPtr.Zero;
+        int zoneX = 0;
+        int zoneY = 0;
+
+        lock (_stateLock)
+        {
+            if (!_zoomProbeArmed || nowMs - _zoomProbeStartMs < ZoomProbeSettleMs)
+            {
+                return;
+            }
+
+            _zoomProbeArmed = false;
+
+            var canJudge =
+                Volatile.Read(ref _hasVerticalRange) &&
+                !_verticalEdgeActive &&
+                _zoomProbeWindow == NativeMethods.GetForegroundWindow();
+
+            var moved = Math.Abs(Volatile.Read(ref _verticalPos) - _zoomProbePos) >= 1;
+            var askedForEnough = _zoomProbeRequested >= Math.Abs(_settingsProvider().StepSize) * ZoomProbeMissFactor;
+
+            if (!canJudge || moved || !askedForEnough)
+            {
+                _zoomProbeMisses = 0;
+                return;
+            }
+
+            if (++_zoomProbeMisses < ZoomProbeMissesToLock)
+            {
+                return;
+            }
+
+            _zoomProbeMisses = 0;
+            Volatile.Write(ref _zoomZoneWindow, _zoomProbeWindow);
+            Volatile.Write(ref _zoomZoneX, _zoomProbeX);
+            Volatile.Write(ref _zoomZoneY, _zoomProbeY);
+            Volatile.Write(ref _zoomZoneExpiresMs, nowMs + ZoomZoneHoldMs);
+            lockedZone = true;
+            zoneWindow = _zoomProbeWindow;
+            zoneX = _zoomProbeX;
+            zoneY = _zoomProbeY;
+        }
+
+        if (!lockedZone)
+        {
+            return;
+        }
+
+        FlushPendingScroll(WheelGate.ReasonZone);
+
+        if (_settingsProvider().DebugMode)
+        {
+            _debugLogger.LogSkippedWheel($"zoom-surface-locked@{zoneX},{zoneY}:{zoneWindow}", 0, 0);
+        }
     }
 
     private void QueueImpulse(int rawDelta, bool horizontal, AppSettings settings)
@@ -695,6 +934,21 @@ internal sealed class SmoothScrollService : IDisposable
     private bool ProcessFrame(long now)
     {
         var nowMs = Environment.TickCount64;
+        var gateSettings = _settingsProvider();
+
+        // Zoom key down: stop injecting this instant. The queue is dropped, not paused, because
+        // a paused stream would burst through the moment the key came up — in the middle of a
+        // zoom gesture, which is exactly the over-zoom this guards against.
+        if (WheelGate.IsPauseModifierHeld(IsCtrlPressed(), IsAltPressed(), gateSettings))
+        {
+            Volatile.Write(
+                ref _pauseUntilMs,
+                WheelGate.ExtendPauseWindow(
+                    nowMs, Volatile.Read(ref _pauseUntilMs), gateSettings.ZoomPauseReleaseHoldMs));
+            FlushPendingScroll(WheelGate.ReasonCtrl);
+            return false;
+        }
+
         int verticalDeltaToSend;
         int horizontalDeltaToSend;
         int activeVerticalImpulses;
@@ -704,7 +958,7 @@ internal sealed class SmoothScrollService : IDisposable
         double verticalOverscrollOut = 0;
         double horizontalOverscrollOut = 0;
 
-        var bounceEnabled = _settingsProvider().BoundaryBounce;
+        var bounceEnabled = gateSettings.BoundaryBounce;
 
         RefreshBoundaryGeometry();
 

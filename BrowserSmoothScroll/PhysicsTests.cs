@@ -24,6 +24,12 @@ internal static class PhysicsTests
         TestBounceNeverExceedsLimit();
         TestBounceIsFrameRateIndependent();
         TestBounceIgnoresInwardMovement();
+        TestGatePassesModifierZoom();
+        TestGateHonoursReleaseHold();
+        TestGatePassesZoomSurfaces();
+        TestGateResumesWhenClear();
+        TestGateExtensionNeverShortens();
+        TestGateZoomZoneMatching();
 
         Console.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
@@ -156,6 +162,96 @@ internal static class PhysicsTests
 
         var delta = Math.Abs(fast.Offset - slow.Offset);
         Check(delta < 4.0, $"bounce: 500 Hz and 60 Hz agree within 4 px (delta {delta:F2})");
+    }
+
+    private static void TestGatePassesModifierZoom()
+    {
+        var settings = new AppSettings();
+        const long now = 100_000;
+
+        var ctrl = WheelGate.Decide(true, false, false, settings, now, 0);
+        var alt = WheelGate.Decide(false, true, false, settings, now, 0);
+        Check(ctrl.PassThrough, "gate: ctrl+wheel passes through untouched");
+        Check(alt.PassThrough, "gate: alt+wheel passes through untouched");
+        Check(ctrl.PauseUntilMs > now, "gate: zoom key arms the release hold");
+        Check(
+            WheelGate.IsPauseModifierHeld(true, false, settings) &&
+            WheelGate.IsPauseModifierHeld(false, true, settings),
+            "gate: both modifiers pause the pump");
+
+        var disabled = new AppSettings { PauseWhileCtrlHeld = false, PauseWhileAltHeld = false };
+        Check(
+            !WheelGate.Decide(true, false, false, disabled, now, 0).PassThrough,
+            "gate: turning the protection off restores smoothing under ctrl");
+    }
+
+    private static void TestGateHonoursReleaseHold()
+    {
+        var settings = new AppSettings { ZoomPauseReleaseHoldMs = 200 };
+        const long now = 500_000;
+
+        var held = WheelGate.Decide(true, false, false, settings, now, 0);
+        Check(
+            held.PauseUntilMs == now + 200,
+            $"gate: hold set to release+200ms (got {held.PauseUntilMs - now}ms)");
+
+        var tail = WheelGate.Decide(false, false, false, settings, now + 50, held.PauseUntilMs);
+        Check(tail.PassThrough, "gate: notches in the zoom tail still pass through");
+
+        var resumed = WheelGate.Decide(false, false, false, settings, now + 201, held.PauseUntilMs);
+        Check(!resumed.PassThrough, "gate: smoothing resumes once the hold expires");
+    }
+
+    private static void TestGatePassesZoomSurfaces()
+    {
+        var settings = new AppSettings();
+        var inZone = WheelGate.Decide(false, false, true, settings, 1_000, 0);
+        Check(inZone.PassThrough, "gate: a detected zoom surface passes the wheel through");
+
+        var off = new AppSettings { DetectZoomSurfaces = false };
+        Check(
+            !WheelGate.Decide(false, false, true, off, 1_000, 0).PassThrough,
+            "gate: surface detection can be switched off");
+    }
+
+    private static void TestGateResumesWhenClear()
+    {
+        var settings = new AppSettings();
+        var plain = WheelGate.Decide(false, false, false, settings, 7_000, 6_000);
+        Check(!plain.PassThrough, "gate: a plain wheel notch is smoothed");
+        Check(plain.Reason == WheelGate.ReasonSmooth, "gate: plain notch reports smooth");
+
+        var disabled = new AppSettings { Enabled = false };
+        Check(
+            WheelGate.Decide(false, false, false, disabled, 7_000, 0).PassThrough,
+            "gate: disabled app passes everything through");
+    }
+
+    private static void TestGateExtensionNeverShortens()
+    {
+        Check(WheelGate.ExtendPauseWindow(1_000, 5_000, 200) == 5_000, "gate: hold never shortens an existing window");
+        Check(WheelGate.ExtendPauseWindow(1_000, 900, 200) == 1_200, "gate: hold extends from now when longer");
+        Check(WheelGate.ExtendPauseWindow(1_000, 900, 0) == 1_000, "gate: a zero hold adds nothing");
+    }
+
+    private static void TestGateZoomZoneMatching()
+    {
+        var window = (IntPtr)42;
+        const int tolerance = 48;
+        const long now = 10_000;
+
+        Check(
+            WheelGate.IsInsideZoomZone(500, 300, window, window, 510, 310, now + 500, now, tolerance),
+            "gate: a point on the surface is inside the zone");
+        Check(
+            !WheelGate.IsInsideZoomZone(900, 300, window, window, 510, 310, now + 500, now, tolerance),
+            "gate: a point elsewhere is outside the zone");
+        Check(
+            !WheelGate.IsInsideZoomZone(500, 300, window, window, 510, 310, now - 1, now, tolerance),
+            "gate: an expired zone no longer matches");
+        Check(
+            !WheelGate.IsInsideZoomZone(500, 300, (IntPtr)7, window, 510, 310, now + 500, now, tolerance),
+            "gate: a different window is never matched");
     }
 
     private static void TestBounceIgnoresInwardMovement()

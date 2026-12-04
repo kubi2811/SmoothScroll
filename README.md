@@ -33,8 +33,30 @@ Every number above comes from the built-in measurement mode, not from feel — s
 - **Refresh-rate aware** — the stream is paced to your actual display refresh (30–360 Hz)
 - **Arrow-key smoothing** for up/down/left/right, with a short ramp so a tap steps once
 - **Presets** — Default, iPhone, Opera and IE, each a complete tuning
-- Per-app allow and block lists, Shift-scroll horizontal, Ctrl+wheel zoom passes through untouched
+- **Zoom protection** — Ctrl/Alt + wheel and scroll-to-zoom surfaces are never smoothed (see below)
+- Per-app allow and block lists, Shift-scroll horizontal
 - Runs in the system tray, optional start with Windows
+
+## Zoom protection
+
+A smooth scroll works by swallowing one wheel notch and replaying it as a paced stream of smaller
+ones. Zoom does not work that way: Ctrl+wheel in a browser is one discrete step per notch, and a
+map, canvas editor or image viewer treats *every* wheel event as its own zoom step. Feeding those
+a stream is why one notch used to jump ten zoom levels.
+
+So the wheel is handed to the target untouched — and the glide already in flight is dropped, not
+paused — whenever any of these is true:
+
+| Trigger | Where it works |
+|---|---|
+| Ctrl is held (browser and PDF zoom) | Everywhere |
+| Alt is held (apps that bind zoom to it; a handy manual "leave my wheel alone" key) | Everywhere |
+| Notches still arriving just after the key comes up (200 ms) | Everywhere |
+| The pointer is on a surface that ignores the scroll and zooms instead | Apps that report a scroll range to Win32 (native and Electron apps, many editors) |
+| Hovering a zoom widget inside a web page | The browser extension, which can see the page. Windows gives an app no way to read a browser's scroll position, so the Windows app cannot detect this one — hold Alt there, or use the tray's **Pause for 10 seconds** |
+
+In-flight work is flushed rather than paused: a paused glide would burst through the moment the
+key came up, mid-zoom, which is the exact problem this avoids.
 
 ## Windows app
 
@@ -77,9 +99,8 @@ The six values, with their shipped defaults:
 | Arrow key step size | 150 px | Speed of smoothed arrow-key scrolling |
 
 Presets fill in all six at once and every value stays editable afterwards. **Boundary bounce**
-can be switched off in the Profile section.
-
-Ctrl + wheel (zoom) is passed through to the browser untouched.
+and the three zoom-protection switches (pause on Ctrl, pause on Alt, pause on detected zoom
+surfaces) live in the Profile section.
 
 ### Uninstall
 
@@ -109,6 +130,11 @@ injects a fixed 12-notch scroll, and reports the metrics.
 
 The extension runs the same scrolling model inside each page, so it cannot reach places where
 extensions are not allowed, such as the PDF viewer, `chrome://` pages and the Web Store.
+
+It is also the only side that can see the page, so it does the hover-zoom detection the Windows
+app cannot: a wheel over a canvas, a map, an image viewer or any element that already handled the
+wheel itself is left alone, together with Ctrl/Cmd/Alt+wheel and any element that declares
+`touch-action: none` or a pan-zoom class. Everything already gliding is flushed at that moment.
 
 To load it from source, open `chrome://extensions`, turn on Developer mode, choose
 **Load unpacked** and select the `SmoothScrollExtension` folder.
