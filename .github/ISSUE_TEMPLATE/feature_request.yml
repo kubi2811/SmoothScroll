@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a setting, a behaviour, or a preset.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve
+      description: Describe the scrolling behaviour you want, not just the setting name.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How you would like it to work
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Where should it apply
+      options:
+        - Windows app
+        - Browser extension
+        - Both
+    validations:
+      required: true

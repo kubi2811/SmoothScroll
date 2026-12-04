@@ -5,10 +5,19 @@
 
 const DEFAULT_SETTINGS = {
     enabled: true,
+    // Tell the Windows app (if it is running) that this page is handled here, so it stands down
+    // and one notch is smoothed once instead of twice.
+    announceToApp: true,
     animationTimeMs: 550,
     stepSize: 120,
     easing: true,
     shiftHorizontal: true,
+    // Zoom protection (see wheel-gate.js). Ctrl/Cmd+wheel, Alt+wheel and any surface that
+    // zooms instead of scrolling are handed back to the page untouched.
+    pauseOnCtrl: true,
+    pauseOnAlt: true,
+    pauseOnZoomSurfaces: true,
+    pauseHoldMs: 250,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -30,6 +39,15 @@ const ReleaseSeedGain = 0.92;
 
 // --- State Variables ---
 const stateMap = new WeakMap();
+
+// Elements with a glide in flight, so a zoom gesture can stop every one of them at once.
+const activeTargets = new Set();
+
+// Until this timestamp the wheel is handed to the page untouched. Set while a zoom key is held
+// and for a short tail afterwards, so the notches that end a zoom are not swallowed.
+let pauseUntil = 0;
+let lastDpr = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
+let lastPassReason = '';
 
 function getScrollState(el) {
     if (!stateMap.has(el)) {
@@ -148,7 +166,31 @@ function processFrame(el, state, now) {
         state.animId = null;
         state.lastAnimTime = 0;
         state.residual = 0;
+        activeTargets.delete(el);
     }
+}
+
+// --- Zoom handover -------------------------------------------------------------------------
+// A zoom is a discrete gesture: one wheel notch is one zoom step. If our glide keeps writing
+// scroll positions, or keeps a queued impulse alive, the user ends up somewhere far past where
+// they let go. So the moment the wheel belongs to a zoom, every in-flight glide is dropped
+// rather than paused - a paused glide would burst through as soon as the key came up.
+function flushAllGlides() {
+    for (const el of activeTargets) {
+        const state = stateMap.get(el);
+        if (!state) continue;
+        if (state.animId) cancelAnimationFrame(state.animId);
+        state.impulses = [];
+        state.residual = 0;
+        state.coastVelocity = 0;
+        state.releaseSeedRate = 0;
+        state.releaseSeedPending = false;
+        state.animId = null;
+        state.lastAnimTime = 0;
+        state.combo = 0;
+        state.lastAccDirection = 0;
+    }
+    activeTargets.clear();
 }
 
 // --- Acceleration Math (from SmoothScrollService) ---
@@ -212,10 +254,81 @@ function getScrollTarget(node) {
     return document.scrollingElement || document.documentElement;
 }
 
+// --- Windows app handover -------------------------------------------------------------------
+// The Windows app cannot see a page, so it cannot tell that an extension is already smoothing in
+// the browser in front of it. Which meant both did it: the app swallowed the notch and injected a
+// stream, and this script smoothed each injected event again. Now the content script announces
+// itself on loopback, the app stands down for that browser, and the wheel passes straight through
+// to this script. Announce on load, on focus, and every few seconds while the tab has focus; it is
+// a no-cors GET to 127.0.0.1, so a missing app is simply a failed fetch.
+const BRIDGE_URL = 'http://127.0.0.1:8757/ping?ua=';
+
+function bridgeFamily(userAgent) {
+    if (typeof window.BSSWheelGate !== 'undefined' && typeof window.BSSWheelGate.bridgeFamily === 'function') {
+        return window.BSSWheelGate.bridgeFamily(userAgent);
+    }
+    if (userAgent.indexOf('OPR/') !== -1) return 'opera';
+    if (userAgent.indexOf('Edg/') !== -1) return 'edge';
+    if (userAgent.indexOf('Chrome/') !== -1) return 'chrome';
+    return 'other';
+}
+
+function announceToApp() {
+    if (!settings.enabled || settings.announceToApp === false) return;
+    if (!document.hasFocus()) return;
+    try {
+        fetch(BRIDGE_URL + bridgeFamily(navigator.userAgent), { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+    } catch (_) {
+        // No app, or the port is closed: nothing to do.
+    }
+}
+
+announceToApp();
+setInterval(announceToApp, 4000);
+window.addEventListener('focus', announceToApp);
+document.addEventListener('visibilitychange', announceToApp);
+
 // --- Wheel interception ---
+// Registered in the bubble phase on purpose: the page's own handlers (map canvas, image
+// viewer, custom scroller) run first, so `defaultPrevented` tells us the wheel was already
+// consumed and must not be turned into a glide on top of it.
 window.addEventListener('wheel', (e) => {
-    if (!settings.enabled) return;
-    if (e.ctrlKey || e.metaKey) return; // Let native browser handle Ctrl+Scroll zoom
+    const now = performance.now();
+    const gate = window.BSSWheelGate;
+    const dpr = window.devicePixelRatio;
+    const dprChanged = dpr !== lastDpr;
+    lastDpr = dpr;
+
+    const surface = gate
+        ? gate.isZoomSurface(e.target, (node) => window.getComputedStyle(node))
+        : { zoom: false, why: '' };
+
+    const verdict = gate
+        ? gate.decide({
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            altKey: e.altKey,
+            defaultPrevented: e.defaultPrevented,
+            zoomSurface: surface.zoom,
+            dprChanged: dprChanged,
+            now: now,
+            pauseUntil: pauseUntil,
+            settings: settings,
+        })
+        : { pass: !(e.ctrlKey || e.metaKey), reason: 'no-gate', pauseUntil: pauseUntil };
+
+    pauseUntil = verdict.pauseUntil || 0;
+
+    if (verdict.pass) {
+        flushAllGlides();
+        if (verdict.reason !== lastPassReason) {
+            lastPassReason = verdict.reason;
+            console.debug('[smooth-scroll] wheel left to page:', verdict.reason, surface.why || '');
+        }
+        return;
+    }
+
+    lastPassReason = '';
 
     // Let native browser handle scrolling if hovering DIRECTLY over an input/textarea/iframe
     const hoverTag = e.target?.tagName;
@@ -248,7 +361,7 @@ window.addEventListener('wheel', (e) => {
     e.preventDefault();
 
     let state = getScrollState(target);
-    let now = performance.now();
+    activeTargets.add(target);
     let dir = Math.sign(targetDelta);
 
     // Apply Acceleration
@@ -293,4 +406,4 @@ window.addEventListener('wheel', (e) => {
         state.animId = requestAnimationFrame((n) => processFrame(target, state, n));
     }
 
-}, { passive: false, capture: true });
+}, { passive: false });
