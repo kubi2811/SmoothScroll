@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.2.0 - the extension and the app stop scrolling twice
+
+Both pieces smooth the wheel and neither could see the other: the app swallowed the notch and
+injected a stream, then the content script smoothed each injected event again. The README used to
+say "pick one"; now they cooperate.
+
+### Added
+
+- **`ExtensionBridge`** - a loopback listener on 127.0.0.1:8757 that records "the extension is live
+  in browser X". Plain TCP, one request line read per connection, 204 response, no files, no
+  actions, no TLS. If the port is busy or the socket fails the app carries on smoothing as before.
+- **`BrowserFamilies`** - process name (`opera`, `msedge`, `chrome`, ...) and user agent (`OPR/`,
+  `Edg/`, `Chrome/`) mapped to the same family name, so an extension in Chrome cannot switch off
+  smoothing in Opera.
+- **Gate rule**: while the extension's announcement is fresh (6 s) and the wheel is over that
+  browser, the notch passes through untouched (`extension-handles-wheel`). New setting
+  **Stand down when the extension is running in the browser**, default on.
+- **Extension 1.3**: `announceToApp()` pings on load, on focus, on visibility change and every 4 s
+  while the tab has focus; `BSSWheelGate.bridgeFamily()` maps the user agent to the family name.
+- The wheel's browser family is taken from the window **under the cursor**, not the foreground
+  window - Windows scrolls unfocused windows on hover, so with one app focused and the cursor over
+  another the foreground pid was the wrong process entirely (this is what made the first cut of the
+  bridge look broken).
+
+### Verified
+
+One tagged notch in Opera GX with the extension installed, both pieces active, page scroll after
+1.6 s:
+
+| | travel |
+|---|---|
+| app and extension, before | 266 px |
+| app and extension, after | **91 px** |
+| extension alone | 91 px |
+
+Debug log for the same notch:
+`extension-probe family=opera active=True` then `extension-handles-wheel`.
+
+Tests: 49 physics/gate/bridge tests (was 32) and 21 wheel-gate tests (was 20).
+
 ## 2.1.0 - zoom protection
 
 Zoom is a discrete gesture, and it was being fed a stream. One wheel notch was swallowed and

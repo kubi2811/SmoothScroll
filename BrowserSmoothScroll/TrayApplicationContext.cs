@@ -12,6 +12,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly BrowserProcessTracker _processTracker;
     private readonly ScrollDebugLogger _debugLogger;
     private readonly SmoothScrollService _scrollService;
+    private readonly ExtensionBridge _extensionBridge;
     private readonly ArrowKeyScroller _arrowScroller;
     private readonly NotifyIcon _notifyIcon;
     private readonly ToolStripMenuItem _enabledMenuItem;
@@ -27,7 +28,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _debugLogger = new ScrollDebugLogger(logsPath);
 
         _processTracker = new BrowserProcessTracker(GetCurrentSettings);
-        _scrollService = new SmoothScrollService(GetCurrentSettings, _processTracker, _debugLogger);
+
+        // Loopback listener the extension pings so this app can stand down while it is running.
+        _extensionBridge = new ExtensionBridge();
+        _extensionBridge.Log = message => _debugLogger.LogSkippedWheel(message, 0, 0);
+        _scrollService = new SmoothScrollService(
+            GetCurrentSettings, _processTracker, _debugLogger, overscrollState: null, extensionBridge: _extensionBridge);
         _arrowScroller = new ArrowKeyScroller(GetCurrentSettings, _processTracker);
 
         _enabledMenuItem = new ToolStripMenuItem("Enabled")
@@ -82,6 +88,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _scrollService.Start();
             _arrowScroller.Start();
+            _extensionBridge.Start();
             _notifyIcon.ShowBalloonTip(3000, "Browser Smooth Scroll Started", "Smooth sailing! App is active in the tray.", ToolTipIcon.Info);
         }
         catch (Exception ex)
@@ -221,6 +228,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon.Dispose();
         _scrollService.Dispose();
         _arrowScroller.Dispose();
+        _extensionBridge.Dispose();
         _processTracker.Dispose();
         _debugLogger.Dispose();
         base.ExitThreadCore();

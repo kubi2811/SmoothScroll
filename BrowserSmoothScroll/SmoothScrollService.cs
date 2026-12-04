@@ -128,17 +128,21 @@ internal sealed class SmoothScrollService : IDisposable
     private long _nextNotchTimestamp;
 
     private readonly OverscrollState? _overscrollState;
+    private readonly ExtensionBridge? _extensionBridge;
+    private readonly Dictionary<uint, (string Family, long AtMs)> _familyCache = new();
 
     public SmoothScrollService(
         Func<AppSettings> settingsProvider,
         BrowserProcessTracker processTracker,
         ScrollDebugLogger debugLogger,
-        OverscrollState? overscrollState = null)
+        OverscrollState? overscrollState = null,
+        ExtensionBridge? extensionBridge = null)
     {
         _settingsProvider = settingsProvider;
         _processTracker = processTracker;
         _debugLogger = debugLogger;
         _overscrollState = overscrollState;
+        _extensionBridge = extensionBridge;
         _hookProc = HookCallback;
     }
 
@@ -303,10 +307,36 @@ internal sealed class SmoothScrollService : IDisposable
             nowMs,
             ZoomZoneTolerancePx);
 
+        // The wheel is delivered to whatever window is under the cursor, and Windows will scroll
+        // a window that is not focused, so the foreground pid is the wrong question here.
+        var targetWindow = NativeMethods.WindowFromPoint(hookData.pt);
+        if (targetWindow != IntPtr.Zero)
+        {
+            targetWindow = NativeMethods.GetAncestor(targetWindow, NativeMethods.GA_ROOT);
+        }
+
+        var pointerPid = pid;
+        if (targetWindow != IntPtr.Zero)
+        {
+            NativeMethods.GetWindowThreadProcessId(targetWindow, out pointerPid);
+        }
+
+        var browserFamily = ForegroundFamily(pointerPid);
+        var extensionActive = settings.RespectBrowserExtension &&
+            _extensionBridge is not null &&
+            _extensionBridge.IsActive(browserFamily, nowMs);
+
+        if (settings.DebugMode && browserFamily != BrowserFamilies.Other)
+        {
+            _debugLogger.LogSkippedWheel(
+                $"extension-probe family={browserFamily} active={extensionActive}", pointerPid, rawDelta);
+        }
+
         var verdict = WheelGate.Decide(
             IsCtrlPressed(),
             IsAltPressed(),
             inZoomZone,
+            extensionActive,
             settings,
             nowMs,
             Volatile.Read(ref _pauseUntilMs));
@@ -492,6 +522,46 @@ internal sealed class SmoothScrollService : IDisposable
     private static bool IsCtrlPressed()
     {
         return (NativeMethods.GetKeyState(NativeMethods.VK_CONTROL) & 0x8000) != 0;
+    }
+
+    /// <summary>
+    /// Which browser family the wheel is over, so the extension's announcement only stands this
+    /// app down for the browser that actually has the extension in it.
+    /// </summary>
+    private string ForegroundFamily(uint pid)
+    {
+        var nowMs = Environment.TickCount64;
+
+        lock (_familyCache)
+        {
+            if (_familyCache.TryGetValue(pid, out var cached) && nowMs - cached.AtMs < 10_000)
+            {
+                return cached.Family;
+            }
+        }
+
+        string family;
+        try
+        {
+            using var process = Process.GetProcessById((int)pid);
+            family = BrowserFamilies.FromProcessName(process.ProcessName);
+        }
+        catch
+        {
+            family = BrowserFamilies.Other;
+        }
+
+        lock (_familyCache)
+        {
+            if (_familyCache.Count > 256)
+            {
+                _familyCache.Clear();
+            }
+
+            _familyCache[pid] = (family, nowMs);
+        }
+
+        return family;
     }
 
     private static bool IsAltPressed()

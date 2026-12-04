@@ -195,14 +195,14 @@ internal static class DiagnosticsCli
         Console.WriteLine("gate (PauseWhileCtrlHeld/PauseWhileAltHeld/DetectZoomSurfaces = true)");
         foreach (var (name, ctrl, alt, zone, pauseUntil) in cases)
         {
-            var verdict = WheelGate.Decide(ctrl, alt, zone, settings, now, pauseUntil);
+            var verdict = WheelGate.Decide(ctrl, alt, zone, extensionActive: false, settings, now, pauseUntil);
             Console.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"  {name,-28} -> {(verdict.PassThrough ? "PASS THROUGH" : "smooth"),-13} {verdict.Reason}"));
         }
 
         var ctrlOff = new AppSettings { PauseWhileCtrlHeld = false };
-        var off = WheelGate.Decide(true, false, false, ctrlOff, now, 0);
+        var off = WheelGate.Decide(true, false, false, extensionActive: false, ctrlOff, now, 0);
         var offName = "ctrl held, protection off";
         Console.WriteLine(string.Create(
             CultureInfo.InvariantCulture,

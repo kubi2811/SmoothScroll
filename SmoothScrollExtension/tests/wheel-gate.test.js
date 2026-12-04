@@ -171,6 +171,16 @@ test('disabled extension never touches the wheel', () => {
     assert.strictEqual(decide({ settings: off }).reason, 'disabled');
 });
 
+test('bridge family matches what the Windows app calls each browser', () => {
+    assert.strictEqual(gate.bridgeFamily('Mozilla/5.0 Chrome/143 Safari/537.36 OPR/127.0.0.0'), 'opera');
+    assert.strictEqual(gate.bridgeFamily('Mozilla/5.0 Chrome/143 Safari/537.36 Edg/143.0.0.0'), 'edge');
+    assert.strictEqual(gate.bridgeFamily('Mozilla/5.0 Chrome/143 Safari/537.36'), 'chrome');
+    assert.strictEqual(gate.bridgeFamily('Mozilla/5.0 Chrome/143 Safari/537.36 Brave/143'), 'brave');
+    assert.strictEqual(gate.bridgeFamily('Mozilla/5.0 Chrome/143 Safari/537.36 Vivaldi/7.0'), 'vivaldi');
+    assert.strictEqual(gate.bridgeFamily('Mozilla/5.0 Firefox/146.0'), 'other');
+    assert.strictEqual(gate.bridgeFamily(''), 'other');
+});
+
 test('hold extension never shortens an existing deadline', () => {
     assert.strictEqual(gate.nextPauseUntil(1000, 5000, 200), 5000);
     assert.strictEqual(gate.nextPauseUntil(1000, 900, 200), 1200);

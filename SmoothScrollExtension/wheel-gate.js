@@ -151,6 +151,21 @@
         return { zoom: false, why: '' };
     }
 
+    /**
+     * Which browser this page is in, in the terms the Windows app uses for process names.
+     * The content script sends this with its announcement; the app only stands down for the
+     * matching browser, so an extension in Chrome does not disable smoothing in Opera.
+     */
+    function bridgeFamily(userAgent) {
+        const ua = userAgent || '';
+        if (ua.indexOf('OPR/') !== -1) return 'opera';
+        if (ua.indexOf('Edg/') !== -1) return 'edge';
+        if (/Brave/i.test(ua)) return 'brave';
+        if (/Vivaldi/i.test(ua)) return 'vivaldi';
+        if (ua.indexOf('Chrome/') !== -1) return 'chrome';
+        return 'other';
+    }
+
     function gateSettings(settings) {
         return Object.assign({}, DEFAULT_GATE_SETTINGS, settings || {});
     }
@@ -213,6 +228,7 @@
 
     return {
         DEFAULT_GATE_SETTINGS: DEFAULT_GATE_SETTINGS,
+        bridgeFamily: bridgeFamily,
         isZoomSurface: isZoomSurface,
         gateSettings: gateSettings,
         nextPauseUntil: nextPauseUntil,

@@ -5,6 +5,9 @@
 
 const DEFAULT_SETTINGS = {
     enabled: true,
+    // Tell the Windows app (if it is running) that this page is handled here, so it stands down
+    // and one notch is smoothed once instead of twice.
+    announceToApp: true,
     animationTimeMs: 550,
     stepSize: 120,
     easing: true,
@@ -250,6 +253,40 @@ function getScrollTarget(node) {
     }
     return document.scrollingElement || document.documentElement;
 }
+
+// --- Windows app handover -------------------------------------------------------------------
+// The Windows app cannot see a page, so it cannot tell that an extension is already smoothing in
+// the browser in front of it. Which meant both did it: the app swallowed the notch and injected a
+// stream, and this script smoothed each injected event again. Now the content script announces
+// itself on loopback, the app stands down for that browser, and the wheel passes straight through
+// to this script. Announce on load, on focus, and every few seconds while the tab has focus; it is
+// a no-cors GET to 127.0.0.1, so a missing app is simply a failed fetch.
+const BRIDGE_URL = 'http://127.0.0.1:8757/ping?ua=';
+
+function bridgeFamily(userAgent) {
+    if (typeof window.BSSWheelGate !== 'undefined' && typeof window.BSSWheelGate.bridgeFamily === 'function') {
+        return window.BSSWheelGate.bridgeFamily(userAgent);
+    }
+    if (userAgent.indexOf('OPR/') !== -1) return 'opera';
+    if (userAgent.indexOf('Edg/') !== -1) return 'edge';
+    if (userAgent.indexOf('Chrome/') !== -1) return 'chrome';
+    return 'other';
+}
+
+function announceToApp() {
+    if (!settings.enabled || settings.announceToApp === false) return;
+    if (!document.hasFocus()) return;
+    try {
+        fetch(BRIDGE_URL + bridgeFamily(navigator.userAgent), { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+    } catch (_) {
+        // No app, or the port is closed: nothing to do.
+    }
+}
+
+announceToApp();
+setInterval(announceToApp, 4000);
+window.addEventListener('focus', announceToApp);
+document.addEventListener('visibilitychange', announceToApp);
 
 // --- Wheel interception ---
 // Registered in the bubble phase on purpose: the page's own handlers (map canvas, image

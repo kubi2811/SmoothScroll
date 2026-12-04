@@ -30,6 +30,9 @@ internal static class PhysicsTests
         TestGateResumesWhenClear();
         TestGateExtensionNeverShortens();
         TestGateZoomZoneMatching();
+        TestGateYieldsToExtension();
+        TestBridgeOnlyMatchesItsOwnBrowser();
+        TestBridgeFamilyMapping();
 
         Console.WriteLine(string.Create(
             CultureInfo.InvariantCulture,
@@ -169,8 +172,8 @@ internal static class PhysicsTests
         var settings = new AppSettings();
         const long now = 100_000;
 
-        var ctrl = WheelGate.Decide(true, false, false, settings, now, 0);
-        var alt = WheelGate.Decide(false, true, false, settings, now, 0);
+        var ctrl = WheelGate.Decide(true, false, false, extensionActive: false, settings, now, 0);
+        var alt = WheelGate.Decide(false, true, false, extensionActive: false, settings, now, 0);
         Check(ctrl.PassThrough, "gate: ctrl+wheel passes through untouched");
         Check(alt.PassThrough, "gate: alt+wheel passes through untouched");
         Check(ctrl.PauseUntilMs > now, "gate: zoom key arms the release hold");
@@ -181,7 +184,7 @@ internal static class PhysicsTests
 
         var disabled = new AppSettings { PauseWhileCtrlHeld = false, PauseWhileAltHeld = false };
         Check(
-            !WheelGate.Decide(true, false, false, disabled, now, 0).PassThrough,
+            !WheelGate.Decide(true, false, false, extensionActive: false, disabled, now, 0).PassThrough,
             "gate: turning the protection off restores smoothing under ctrl");
     }
 
@@ -190,40 +193,40 @@ internal static class PhysicsTests
         var settings = new AppSettings { ZoomPauseReleaseHoldMs = 200 };
         const long now = 500_000;
 
-        var held = WheelGate.Decide(true, false, false, settings, now, 0);
+        var held = WheelGate.Decide(true, false, false, extensionActive: false, settings, now, 0);
         Check(
             held.PauseUntilMs == now + 200,
             $"gate: hold set to release+200ms (got {held.PauseUntilMs - now}ms)");
 
-        var tail = WheelGate.Decide(false, false, false, settings, now + 50, held.PauseUntilMs);
+        var tail = WheelGate.Decide(false, false, false, extensionActive: false, settings, now + 50, held.PauseUntilMs);
         Check(tail.PassThrough, "gate: notches in the zoom tail still pass through");
 
-        var resumed = WheelGate.Decide(false, false, false, settings, now + 201, held.PauseUntilMs);
+        var resumed = WheelGate.Decide(false, false, false, extensionActive: false, settings, now + 201, held.PauseUntilMs);
         Check(!resumed.PassThrough, "gate: smoothing resumes once the hold expires");
     }
 
     private static void TestGatePassesZoomSurfaces()
     {
         var settings = new AppSettings();
-        var inZone = WheelGate.Decide(false, false, true, settings, 1_000, 0);
+        var inZone = WheelGate.Decide(false, false, true, extensionActive: false, settings, 1_000, 0);
         Check(inZone.PassThrough, "gate: a detected zoom surface passes the wheel through");
 
         var off = new AppSettings { DetectZoomSurfaces = false };
         Check(
-            !WheelGate.Decide(false, false, true, off, 1_000, 0).PassThrough,
+            !WheelGate.Decide(false, false, true, extensionActive: false, off, 1_000, 0).PassThrough,
             "gate: surface detection can be switched off");
     }
 
     private static void TestGateResumesWhenClear()
     {
         var settings = new AppSettings();
-        var plain = WheelGate.Decide(false, false, false, settings, 7_000, 6_000);
+        var plain = WheelGate.Decide(false, false, false, extensionActive: false, settings, 7_000, 6_000);
         Check(!plain.PassThrough, "gate: a plain wheel notch is smoothed");
         Check(plain.Reason == WheelGate.ReasonSmooth, "gate: plain notch reports smooth");
 
         var disabled = new AppSettings { Enabled = false };
         Check(
-            WheelGate.Decide(false, false, false, disabled, 7_000, 0).PassThrough,
+            WheelGate.Decide(false, false, false, extensionActive: false, disabled, 7_000, 0).PassThrough,
             "gate: disabled app passes everything through");
     }
 
@@ -252,6 +255,50 @@ internal static class PhysicsTests
         Check(
             !WheelGate.IsInsideZoomZone(500, 300, (IntPtr)7, window, 510, 310, now + 500, now, tolerance),
             "gate: a different window is never matched");
+    }
+
+    private static void TestGateYieldsToExtension()
+    {
+        var settings = new AppSettings();
+        const long now = 20_000;
+
+        var yielded = WheelGate.Decide(false, false, false, extensionActive: true, settings, now, 0);
+        Check(yielded.PassThrough, "gate: the extension in front wins the wheel");
+        Check(yielded.Reason == WheelGate.ReasonExtension, "gate: extension reason reported");
+
+        var ignored = new AppSettings { RespectBrowserExtension = false };
+        Check(
+            !WheelGate.Decide(false, false, false, extensionActive: true, ignored, now, 0).PassThrough,
+            "gate: the extension override can be switched off");
+    }
+
+    private static void TestBridgeOnlyMatchesItsOwnBrowser()
+    {
+        var bridge = new ExtensionBridge(0); // no listener started
+        const long now = 50_000;
+
+        Check(!bridge.IsActive("opera", now), "bridge: silent until the extension pings");
+
+        bridge.Record("opera", now);
+        Check(bridge.IsActive("opera", now + 1000), "bridge: a ping from opera stands the app down in opera");
+        Check(!bridge.IsActive("chrome", now + 1000), "bridge: a ping from opera does not affect chrome");
+        Check(!bridge.IsActive("opera", now + ExtensionBridge.PingWindowMs + 1), "bridge: the ping goes stale");
+
+        bridge.Record(BrowserFamilies.Other, now);
+        Check(!bridge.IsActive("other", now), "bridge: unknown families are never matched");
+    }
+
+    private static void TestBridgeFamilyMapping()
+    {
+        Check(BrowserFamilies.FromProcessName("opera") == "opera", "family: opera.exe maps to opera");
+        Check(BrowserFamilies.FromProcessName("msedge") == "edge", "family: msedge maps to edge");
+        Check(BrowserFamilies.FromProcessName("explorer") == BrowserFamilies.Other, "family: non-browsers map to other");
+        Check(BrowserFamilies.FromUserAgent("Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36 OPR/127.0.0.0") == "opera", "family: Opera UA");
+        Check(BrowserFamilies.FromUserAgent("Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0") == "edge", "family: Edge UA");
+        Check(BrowserFamilies.FromUserAgent("Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36") == "chrome", "family: Chrome UA");
+        Check(ExtensionBridge.QueryFamily("/ping?ua=opera") == "opera", "bridge: query parsed");
+        Check(ExtensionBridge.QueryFamily("/ping") == BrowserFamilies.Other, "bridge: missing query is other");
+        Check(ExtensionBridge.QueryFamily("/ping?x=1&ua=edge%20") == "edge", "bridge: query decoded and trimmed");
     }
 
     private static void TestBounceIgnoresInwardMovement()

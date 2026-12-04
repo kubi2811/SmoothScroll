@@ -29,6 +29,11 @@ internal sealed class AppSettings
     public bool PauseWhileAltHeld { get; set; } = true;
     public bool DetectZoomSurfaces { get; set; } = true;
 
+    // The extension and this app both smooth the wheel. The extension announces itself on
+    // loopback, and when it is live in the browser in front the app stands down for that browser
+    // so one notch is only ever smoothed once.
+    public bool RespectBrowserExtension { get; set; } = true;
+
     // Notches arriving this soon after the key is released still pass through, so the tail of
     // a zoom gesture cannot be swallowed into a new glide.
     public int ZoomPauseReleaseHoldMs { get; set; } = 200;
@@ -72,6 +77,7 @@ internal sealed class AppSettings
             PauseWhileCtrlHeld = PauseWhileCtrlHeld,
             PauseWhileAltHeld = PauseWhileAltHeld,
             DetectZoomSurfaces = DetectZoomSurfaces,
+            RespectBrowserExtension = RespectBrowserExtension,
             ZoomPauseReleaseHoldMs = ZoomPauseReleaseHoldMs,
             ProcessAllowList = ProcessAllowList,
             ProcessBlockList = ProcessBlockList

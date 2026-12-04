@@ -19,6 +19,7 @@ internal static class WheelGate
     public const string ReasonAlt = "modifier-zoom-passthrough";
     public const string ReasonHold = "zoom-release-hold";
     public const string ReasonZone = "zoom-surface-passthrough";
+    public const string ReasonExtension = "extension-handles-wheel";
     public const string ReasonSmooth = "smooth";
 
     /// <summary>True while a key that means "this wheel is a zoom" is down.</summary>
@@ -71,6 +72,7 @@ internal static class WheelGate
         bool ctrlHeld,
         bool altHeld,
         bool inZoomZone,
+        bool extensionActive,
         AppSettings settings,
         long nowMs,
         long pauseUntilMs)
@@ -78,6 +80,14 @@ internal static class WheelGate
         if (!settings.Enabled)
         {
             return new WheelGateVerdict(true, ReasonDisabled, pauseUntilMs);
+        }
+
+        // The extension is running in the browser in front and does its own smoothing. Passing the
+        // notch through untouched means one notch is smoothed once, by the extension, instead of
+        // twice: this app's stream, then each injected event smoothed again by the content script.
+        if (settings.RespectBrowserExtension && extensionActive)
+        {
+            return new WheelGateVerdict(true, ReasonExtension, pauseUntilMs);
         }
 
         if (IsPauseModifierHeld(ctrlHeld, altHeld, settings))

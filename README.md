@@ -34,6 +34,8 @@ Every number above comes from the built-in measurement mode, not from feel — s
 - **Arrow-key smoothing** for up/down/left/right, with a short ramp so a tap steps once
 - **Presets** — Default, iPhone, Opera and IE, each a complete tuning
 - **Zoom protection** — Ctrl/Alt + wheel and scroll-to-zoom surfaces are never smoothed (see below)
+- **Extension-aware** — when the browser extension is running in the browser in front, this app
+  hands the wheel over instead of smoothing it a second time
 - Per-app allow and block lists, Shift-scroll horizontal
 - Runs in the system tray, optional start with Windows
 
@@ -139,7 +141,23 @@ wheel itself is left alone, together with Ctrl/Cmd/Alt+wheel and any element tha
 To load it from source, open `chrome://extensions`, turn on Developer mode, choose
 **Load unpacked** and select the `SmoothScrollExtension` folder.
 
-Do not run the Windows app and the extension at the same time; pick one.
+### Running both
+
+Both pieces smooth the wheel, and the app cannot see a page, so it cannot know the extension is
+already there. Left alone the two compound: the app swallows the notch and injects a stream, then
+the content script smooths every injected event as well.
+
+The extension now says so. While a tab has focus it announces itself on loopback
+(`http://127.0.0.1:8757/ping?ua=<browser>`, a no-cors GET, every few seconds), and the app stands
+down for *that browser only* while the announcement is fresh (6 s), passing the wheel through
+untouched so exactly one of them scrolls. An extension in Chrome does not switch off smoothing in
+Opera, and with no extension the app behaves exactly as before. The loopback listener accepts
+nothing but that announcement, on 127.0.0.1 only; if the port is taken the app simply carries on.
+
+One notch in Opera GX with the extension installed, app and extension both active: 266 px of travel
+before this change, 91 px after — the same 91 px the extension produces on its own.
+
+Turn it off with **Stand down when the extension is running in the browser** in Settings.
 
 ## Build from source
 

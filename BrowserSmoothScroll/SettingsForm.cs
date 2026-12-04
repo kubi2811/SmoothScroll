@@ -24,6 +24,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _pauseCtrlCheckBox = new() { Text = "Pause while Ctrl is held (zoom passes through)", AutoSize = true };
     private readonly CheckBox _pauseAltCheckBox = new() { Text = "Pause while Alt is held", AutoSize = true };
     private readonly CheckBox _zoomSurfaceCheckBox = new() { Text = "Pause on surfaces that zoom instead of scrolling", AutoSize = true };
+    private readonly CheckBox _extensionCheckBox = new() { Text = "Stand down when the extension is running in the browser", AutoSize = true };
     private readonly Label _processListLabel = new() { Text = "Process allow list (comma):", AutoSize = true };
     private readonly TextBox _processListTextBox = new() { Width = 300 };
     private readonly Label _blockListLabel = new() { Text = "Process block list (comma):", AutoSize = true };
@@ -172,7 +173,7 @@ internal sealed class SettingsForm : Form
         foreach (var box in new[]
                  {
                      _enabledCheckBox, _autoStartCheckBox, _allAppsCheckBox, _bounceCheckBox,
-                     _pauseCtrlCheckBox, _pauseAltCheckBox, _zoomSurfaceCheckBox
+                     _pauseCtrlCheckBox, _pauseAltCheckBox, _zoomSurfaceCheckBox, _extensionCheckBox
                  })
         {
             box.ForeColor = LabelColor;
@@ -296,6 +297,7 @@ internal sealed class SettingsForm : Form
         _pauseCtrlCheckBox.Checked = settings.PauseWhileCtrlHeld;
         _pauseAltCheckBox.Checked = settings.PauseWhileAltHeld;
         _zoomSurfaceCheckBox.Checked = settings.DetectZoomSurfaces;
+        _extensionCheckBox.Checked = settings.RespectBrowserExtension;
         _processListTextBox.Text = settings.ProcessAllowList;
         _blockListTextBox.Text = settings.ProcessBlockList;
         _stepSizeUpDown.Value = Clamp(_stepSizeUpDown, settings.StepSize);
@@ -341,6 +343,7 @@ internal sealed class SettingsForm : Form
             PauseWhileCtrlHeld = _pauseCtrlCheckBox.Checked,
             PauseWhileAltHeld = _pauseAltCheckBox.Checked,
             DetectZoomSurfaces = _zoomSurfaceCheckBox.Checked,
+            RespectBrowserExtension = _extensionCheckBox.Checked,
             ZoomPauseReleaseHoldMs = 200,
             ProcessAllowList = _processListTextBox.Text,
             ProcessBlockList = _blockListTextBox.Text,
